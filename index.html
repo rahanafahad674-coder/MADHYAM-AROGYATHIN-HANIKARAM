@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ഇന്ദ്ര കിരൺ റണ്ണർ</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body { background: #0f172a; color: #fff; font-family: system-ui, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
+    #game-container { position: relative; width: 100%; max-width: 440px; height: 100vh; max-height: 760px; background: #1e293b; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .hud { position: absolute; top: 16px; left: 16px; right: 16px; display: flex; justify-content: space-between; gap: 8px; z-index: 10; pointer-events: none; }
+    .badge { background: rgba(15, 23, 42, 0.85); padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: 13px; white-space: nowrap; }
+    .overlay { position: absolute; inset: 0; background: rgba(15, 23, 42, 0.9); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 24px; z-index: 20; }
+    .hidden { display: none !important; }
+    h1 { font-size: 28px; color: #facc15; margin-bottom: 10px; }
+    p { font-size: 14px; color: #cbd5e1; margin-bottom: 14px; }
+    .best-box { background: rgba(30, 41, 59, 0.95); border: 1px solid #facc15; color: #fef08a; padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; margin-bottom: 14px; }
+    .warning-box { background: rgba(127, 29, 29, 0.92); border: 1px solid #f87171; color: #fef2f2; padding: 12px 16px; border-radius: 12px; font-size: 15px; font-weight: 700; margin-bottom: 16px; max-width: 320px; }
+    .btn { background: #22c55e; color: #052e16; border: none; padding: 14px 28px; border-radius: 12px; font-size: 17px; font-weight: 800; cursor: pointer; width: 100%; max-width: 240px; }
+    .btn-face { background: #38bdf8; color: #082f49; margin-top: 8px; font-size: 15px; padding: 12px 20px; }
+    .preview-face { width: 84px; height: 84px; border-radius: 50%; border: 3px solid #facc15; overflow: hidden; margin-bottom: 12px; background: #334155; display: flex; align-items: center; justify-content: center; font-size: 32px; }
+    .preview-face img { width: 100%; height: 100%; object-fit: cover; }
+  </style>
+</head>
+<body>
+<div id="game-container">
+  <canvas id="gameCanvas" width="440" height="760"></canvas>
+  <div class="hud">
+    <div class="badge">ഇന്ദ്ര കിരൺ</div>
+    <div class="badge">🍾 <span id="scoreVal">0</span> | <span id="distVal">0</span>m</div>
+    <div class="badge">🏆 <span id="bestVal">0</span> (<span id="bestDistVal">0</span>m)</div>
+  </div>
+  <div id="startScreen" class="overlay">
+    <div class="preview-face" id="facePreview">😎</div>
+    <h1>ഇന്ദ്ര കിരൺ റണ്ണർ</h1>
+    <p>3 ലൈനിലൂടെ ഓടി 🍾 ശേഖരിക്കുക</p>
+    <div class="best-box">🏆 ഹൈസ്കോർ: <span id="startBest">0</span> 🍾 | <span id="startBestDist">0</span>m</div>
+    <button class="btn" onclick="startGame()">കളി തുടങ്ങുക</button>
+    <input type="file" id="faceFile" accept="image/*" style="display:none">
+    <button class="btn btn-face" onclick="document.getElementById('faceFile').click()">ഫോട്ടോ മാറ്റുക</button>
+  </div>
+  <div id="gameOverScreen" class="overlay hidden">
+    <h1 style="color:#f87171;">ഗെയിം ഓവർ!</h1>
+    <div class="warning-box">⚠️ മദ്യപാനം ആരോഗ്യത്തിന് ഹാനികരം</div>
+    <p>🍾: <b id="finalBottles">0</b> | ദൂരം: <b id="finalDist">0</b>m</p>
+    <div class="best-box" id="finalBestBox">🏆 ഹൈസ്കോർ: <span id="finalBest">0</span> 🍾 | <span id="finalBestDist">0</span>m</div>
+    <button class="btn" onclick="startGame()">വീണ്ടും കളിക്കുക</button>
+  </div>
+</div>
+<script>
+  const PERMANENT_FACE = "https://github.com/rahanafahad674-coder/indra-game-asset/raw/refs/heads/main/player.png";
+  const FALLBACK_FACE = "https://raw.githubusercontent.com/rahanafahad674-coder/indra-game-asset/main/player.png";
+
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+  const facePreview = document.getElementById("facePreview");
+  const playerImg = new Image();
+  let hasFace = false;
+  let triedFallback = false;
+
+  let bestScore = Number(localStorage.getItem("indra_best_score") || 0);
+  let bestDist = Number(localStorage.getItem("indra_best_dist") || 0);
+
+  function renderHighScores(isNewRecord = false) {
+    document.getElementById("bestVal").textContent = bestScore;
+    document.getElementById("bestDistVal").textContent = bestDist;
+    document.getElementById("startBest").textContent = bestScore;
+    document.getElementById("startBestDist").textContent = bestDist;
+    document.getElementById("finalBestBox").innerHTML =
+      `${isNewRecord ? "🎉 പുതിയ ഹൈസ്കോർ! " : "🏆 ഹൈസ്കോർ: "}<span id="finalBest">${bestScore}</span> 🍾 | <span id="finalBestDist">${bestDist}</span>m`;
+  }
+  renderHighScores();
+
+  function applyFace(src) {
+    hasFace = false;
+    playerImg.onload = () => {
+      hasFace = true;
+      facePreview.innerHTML = `<img src="${src}" alt="ഇന്ദ്ര കിരൺ">`;
+    };
+    playerImg.onerror = () => {
+      if (!triedFallback && src !== FALLBACK_FACE) {
+        triedFallback = true;
+        applyFace(FALLBACK_FACE);
+      } else {
+        const saved = localStorage.getItem("indra_saved_face");
+        if (saved && src !== saved) {
+          applyFace(saved);
+        }
+      }
+    };
+    playerImg.src = src;
+  }
+
+  if (PERMANENT_FACE) {
+    applyFace(PERMANENT_FACE);
+  } else {
+    const saved = localStorage.getItem("indra_saved_face");
+    if (saved) applyFace(saved);
+  }
+
+  document.getElementById("faceFile").addEventListener("change", e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      localStorage.setItem("indra_saved_face", ev.target.result);
+      triedFallback = true;
+      applyFace(ev.target.result);
+    };
+    reader.readAsDataURL(file);
+  });
+
+  const LANES = [105, 220, 335];
+  let lane = 1, px = LANES[1], py = 610, jumping = false, jv = 0, jo = 0;
+  let obstacles = [], bottles = [], speed = 7, score = 0, dist = 0, running = false, track = 0, frame = 0;
+
+  function triggerGameOver() {
+    running = false;
+    const finalDist = Math.floor(dist);
+    let isNewRecord = false;
+
+    if (score > bestScore || (score === bestScore && finalDist > bestDist)) {
+      isNewRecord = true;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      localStorage.setItem("indra_best_score", String(bestScore));
+    }
+    if (finalDist > bestDist) {
+      bestDist = finalDist;
+      localStorage.setItem("indra_best_dist", String(bestDist));
+    }
+
+    renderHighScores(isNewRecord);
+    document.getElementById("finalBottles").textContent = score;
+    document.getElementById("finalDist").textContent = finalDist;
+    document.getElementById("gameOverScreen").classList.remove("hidden");
+  }
+
+  function startGame() {
+    lane = 1; px = LANES[1]; jumping = false; jo = 0; obstacles = []; bottles = [];
+    speed = 7; score = 0; dist = 0; frame = 0; running = true;
+    document.getElementById("scoreVal").textContent = "0";
+    document.getElementById("distVal").textContent = "0";
+    document.getElementById("startScreen").classList.add("hidden");
+    document.getElementById("gameOverScreen").classList.add("hidden");
+    requestAnimationFrame(loop);
+  }
+
+  window.addEventListener("keydown", e => {
+    if (!running) return;
+    if ((e.key === "ArrowLeft" || e.key === "a") && lane > 0) lane--;
+    if ((e.key === "ArrowRight" || e.key === "d") && lane < 2) lane++;
+    if ((e.key === "ArrowUp" || e.key === " ") && !jumping) { jumping = true; jv = -16; }
+  });
+
+  let sx = 0, sy = 0;
+  canvas.addEventListener("touchstart", e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  canvas.addEventListener("touchend", e => {
+    if (!running) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      if (dx > 30 && lane < 2) lane++;
+      if (dx < -30 && lane > 0) lane--;
+    } else if (dy < -30 && !jumping) { jumping = true; jv = -16; }
+  }, { passive: true });
+
+  function update() {
+    frame++;
+    dist += speed * 0.05;
+    speed = 7 + Math.min(dist * 0.01, 10);
+    track = (track + speed) % 60;
+    const currentDist = Math.floor(dist);
+    document.getElementById("distVal").textContent = currentDist;
+
+    if (score > bestScore) {
+      bestScore = score;
+      localStorage.setItem("indra_best_score", String(bestScore));
+      document.getElementById("bestVal").textContent = bestScore;
+    }
+    if (currentDist > bestDist) {
+      bestDist = currentDist;
+      localStorage.setItem("indra_best_dist", String(bestDist));
+      document.getElementById("bestDistVal").textContent = bestDist;
+    }
+
+    px += (LANES[lane] - px) * 0.25;
+    if (jumping) { jo += jv; jv += 1.05; if (jo >= 0) { jo = 0; jumping = false; } }
+    if (frame % 65 === 0) { const l = Math.floor(Math.random() * 3); obstacles.push({ x: LANES[l], y: -120, w: 68, h: 110 }); }
+    if (frame % 45 === 0) { const l = Math.floor(Math.random() * 3); bottles.push({ x: LANES[l], y: -40 }); }
+
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const o = obstacles[i]; o.y += speed;
+      if (!jumping && Math.abs(px - o.x) < 42 && o.y + o.h > py - 25 && o.y < py + 30) {
+        triggerGameOver();
+        return;
+      }
+      if (o.y > 900) obstacles.splice(i, 1);
+    }
+    for (let i = bottles.length - 1; i >= 0; i--) {
+      const b = bottles[i]; b.y += speed;
+      if (Math.abs(px - b.x) < 44 && Math.abs(b.y - (py + jo)) < 48) {
+        score++; document.getElementById("scoreVal").textContent = score; bottles.splice(i, 1); continue;
+      }
+      if (b.y > 820) bottles.splice(i, 1);
+    }
+  }
+
+  function drawHumanRunner(x, y) {
+    const stride = jumping ? 0 : Math.sin(frame * 0.35) * 14;
+    const armSwing = jumping ? -10 : Math.cos(frame * 0.35) * 14;
+
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = 9;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x - 8, y + 18);
+    ctx.lineTo(x - 10 - stride, y + 48);
+    ctx.moveTo(x + 8, y + 18);
+    ctx.lineTo(x + 10 + stride, y + 48);
+    ctx.stroke();
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.beginPath();
+    ctx.ellipse(x - 10 - stride, y + 51, 8, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + 10 + stride, y + 51, 8, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "#f1c27d";
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(x - 18, y - 10);
+    ctx.lineTo(x - 24 + armSwing, y + 14);
+    ctx.moveTo(x + 18, y - 10);
+    ctx.lineTo(x + 24 - armSwing, y + 14);
+    ctx.stroke();
+
+    ctx.fillStyle = "#2563eb";
+    ctx.beginPath();
+    ctx.roundRect(x - 18, y - 16, 36, 36, 10);
+    ctx.fill();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y - 34, 24, 0, Math.PI * 2);
+    ctx.clip();
+    if (hasFace) ctx.drawImage(playerImg, x - 24, y - 58, 48, 48);
+    else { ctx.fillStyle = "#facc15"; ctx.fillRect(x - 24, y - 58, 48, 48); }
+    ctx.restore();
+
+    ctx.strokeStyle = "#facc15";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(x, y - 34, 24, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#334155"; ctx.fillRect(40, 0, 360, canvas.height);
+    ctx.strokeStyle = "#475569"; ctx.lineWidth = 6;
+    for (let y = track - 60; y < canvas.height; y += 60) { ctx.beginPath(); ctx.moveTo(55, y); ctx.lineTo(385, y); ctx.stroke(); }
+    ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 4;
+    [162, 278].forEach(lx => { ctx.beginPath(); ctx.moveTo(lx, 0); ctx.lineTo(lx, canvas.height); ctx.stroke(); });
+
+    ctx.font = "36px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    bottles.forEach(b => ctx.fillText("🍾", b.x, b.y));
+
+    obstacles.forEach(o => {
+      ctx.fillStyle = "#ef4444"; ctx.fillRect(o.x - o.w/2, o.y, o.w, o.h);
+      ctx.fillStyle = "#fecaca"; ctx.fillRect(o.x - o.w/2 + 8, o.y + 12, o.w - 16, 28);
+    });
+
+    drawHumanRunner(px, py + jo);
+  }
+
+  function loop() { if (!running) return; update(); draw(); requestAnimationFrame(loop); }
+</script>
+</body>
+</html>
